@@ -7,6 +7,7 @@ if getgenv then
         if queuedLoad then return end
     end
 end
+
 if getgenv and getgenv().HushCleanup then
     pcall(getgenv().HushCleanup)
     getgenv().HushCleanup = nil
