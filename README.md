@@ -30,7 +30,7 @@
 3. **Paste & execute** — copy the loadstring below into your executor and press *Execute*:
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/DasTwixx/-1-Arise-a-Shadow-Script/refs/heads/main/AutoFarmArise.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/DasTwixx/-1-Arise-a-Shadow-Script/refs/heads/main/src.lua"))()
 ```
 
 4. The GUI menu appears — enable the features you want. Done ✅
