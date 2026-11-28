@@ -7,7 +7,6 @@ if getgenv then
         if queuedLoad then return end
     end
 end
-
 if getgenv and getgenv().HushCleanup then
     pcall(getgenv().HushCleanup)
     getgenv().HushCleanup = nil
@@ -432,6 +431,7 @@ if saved.toggles.antiAFK == nil then saved.toggles.antiAFK = true end
 if saved.toggles.resumeFarmOnLoad == nil then saved.toggles.resumeFarmOnLoad = false end
 if saved.toggles.showStats == nil then saved.toggles.showStats = true end
 if saved.toggles.autoTrain == nil then saved.toggles.autoTrain = false end
+if saved.toggles.autoRebirth == nil then saved.toggles.autoRebirth = false end
 if saved.toggles.autoCleanNoMutation == nil then saved.toggles.autoCleanNoMutation = false end
 saved.ariseFilter = type(saved.ariseFilter) == "table" and saved.ariseFilter or {}
 if saved.ariseFilter.mutationAny == nil then
@@ -690,6 +690,7 @@ local Notify = Remotes and Remotes:WaitForChild("Notify", 10)
 local Shared = ReplicatedStorage:FindFirstChild("Shared")
 local Config = Shared and Shared:FindFirstChild("Config")
 local ShadowStats = Shared and Shared:FindFirstChild("ShadowStats")
+local StatsInstance = Shared and Shared:FindFirstChild("Stats")
 local ZonesInstance = Shared and Shared:FindFirstChild("Zones")
 local TrainingSpotsInstance = Shared and Shared:FindFirstChild("TrainingSpots")
 local WorldOfInstance = Shared and Shared:FindFirstChild("WorldOf")
@@ -705,6 +706,8 @@ if okStats and type(statsModule) == "table" then
 else
     ShadowStats = nil
 end
+local okPowerStats, powerStatsModule = pcall(require, StatsInstance)
+local PowerStats = okPowerStats and type(powerStatsModule) == "table" and powerStatsModule or nil
 local okZones, zonesModule = pcall(require, ZonesInstance)
 local Zones = okZones and type(zonesModule) == "table" and zonesModule or nil
 local okTrainingSpots, trainingSpotsModule = pcall(require, TrainingSpotsInstance)
@@ -716,6 +719,11 @@ if Config and type(Config.Remotes) == "table" and Config.Remotes.FolderName then
     remoteFolder = ReplicatedStorage:FindFirstChild(Config.Remotes.FolderName, true) or Remotes
 end
 local AriseResult = remoteFolder and remoteFolder:FindFirstChild("AriseResult")
+local RebirthRequest
+if Config and type(Config.Power) == "table" and type(Config.Power.Rebirth) == "table" then
+    RebirthRequest = remoteFolder and remoteFolder:FindFirstChild(Config.Power.Rebirth.Remote or "")
+end
+RebirthRequest = RebirthRequest or (remoteFolder and remoteFolder:FindFirstChild("RebirthRequest"))
 local GainedRemote
 local SyncRemote
 if Config and type(Config.Shadows) == "table" then
@@ -759,6 +767,7 @@ local destinations = {
 local active = true
 local running, walkToken = false, 0
 local autoTrain, trainToken = false, 0
+local autoRebirth, rebirthToken = false, 0
 local autoFuse, lastFuseAt = false, 0
 local fuseToken = 0
 local FUSE_COUNT = 8
@@ -783,7 +792,7 @@ local cfg = {
     infiniteJump = false,
     noclip = false,
 }
-local FarmToggle, FlyToggle, TrainToggle
+local FarmToggle, FlyToggle, TrainToggle, RebirthToggle
 local connections = {}
 local stats = {
     startedAt = os.clock(),
@@ -1529,6 +1538,44 @@ local function goToTrainingSpot(entry)
     local ok = pcall(function() root.CFrame = CFrame.new(target + Vector3.new(0, 3, 0)) end)
     return ok
 end
+local function powerLevel()
+    local level = LocalPlayer:GetAttribute("Level")
+    if type(level) == "number" then return level end
+    local strength = LocalPlayer:GetAttribute("Strength")
+    if type(strength) ~= "number" then return 0 end
+    if PowerStats and type(PowerStats.LevelOf) == "function" then
+        local ok, info = pcall(PowerStats.LevelOf, strength)
+        if ok and type(info) == "table" then return tonumber(info.Level) or 0 end
+    end
+    return 0
+end
+local function rebirthRequiredLevel()
+    local required = LocalPlayer:GetAttribute("RebirthRequiredLevel")
+    if type(required) == "number" then return required end
+    local rebirth = Config and type(Config.Power) == "table" and Config.Power.Rebirth
+    if type(rebirth) == "table" and type(rebirth.RequiredLevel) == "table" then
+        return tonumber(rebirth.RequiredLevel.First) or 0
+    end
+    return 0
+end
+local function canRebirth()
+    local required = rebirthRequiredLevel()
+    return required > 0 and powerLevel() >= required
+end
+local function startAutoRebirth()
+    rebirthToken += 1
+    local token = rebirthToken
+    task.spawn(function()
+        while active and autoRebirth and token == rebirthToken do
+            if canRebirth() then
+                pcall(function() RebirthRequest:FireServer("Rebirth") end)
+                task.wait(2)
+            else
+                task.wait(1)
+            end
+        end
+    end)
+end
 TrainToggle = savedToggle(farmTraining, "autoTrain", {
     Name = "Auto Train",
     Tooltip = "Moves to a training spot and attacks. Turns off AutoFarm and Fly.",
@@ -1586,6 +1633,25 @@ TrainToggle = savedToggle(farmTraining, "autoTrain", {
         end)
     end,
 })
+RebirthToggle = savedToggle(farmTraining, "autoRebirth", {
+    Name = "Auto Rebirth",
+    Tooltip = "Sends the Rebirth request as soon as the required level is reached.",
+    Callback = function(state)
+        if state == autoRebirth then return end
+        autoRebirth = state
+        if not state then
+            rebirthToken += 1
+            return
+        end
+        if not RebirthRequest then
+            autoRebirth = false
+            pcall(function() RebirthToggle:SetState(false) end)
+            return
+        end
+        startAutoRebirth()
+    end,
+})
+if not RebirthRequest then pcall(function() RebirthToggle:SetState(false) end) end
 element(farmTraining, "Dropdown", {
     Name = "Training Spot",
     StartingText = resolveSavedSpot(),
@@ -2592,6 +2658,8 @@ local function stopAll()
     walkToken += 1
     autoTrain = false
     trainToken += 1
+    autoRebirth = false
+    rebirthToken += 1
     autoFuse = false
     fuseToken += 1
     autoDeleter = false
